@@ -1,14 +1,137 @@
-import * as THREE from "three";
+﻿import * as THREE from "three";
 import Avatar from "./avatar.ts";
+import { LogicalPosition } from "@tauri-apps/api/dpi";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WebcamManager } from "./webcam.ts";
 import { ScreenShareManager } from "./screen.ts";
 import { AudioRecorder } from "./audio.ts";
-import { register, unregister } from '@tauri-apps/plugin-global-shortcut';
 
 // ========== CONFIG ==========
-const DEFAULT_API_URL: string = "http://localhost:8000";
-let API_URL: string = localStorage.getItem("api_url") || "";
-const VRM_MODEL_PATH: string = "/models/Lyra.vrm";
+const DEFAULT_API_URL: string = "http://127.0.0.1:8003";
+const WINDOW_POSITION_STORAGE_KEY = "wonder_window_position";
+const WINDOW_DRAG_BLOCKERS = [
+  "#controls",
+  "#settings-overlay",
+  "#settings-modal",
+  "#chat-input-wrap",
+  "#transcript",
+  "#loading",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "label",
+  "video",
+  "audio",
+  "img",
+].join(", ");
+const appWindow = getCurrentWindow();
+
+function resolveInitialApiUrl(): string {
+  const saved = (localStorage.getItem("api_url") || "").trim().replace(/\/+$/, "");
+  if (!saved) return DEFAULT_API_URL;
+
+  // Migrate stale local dev ports from earlier setup attempts.
+  const staleLocalUrls = new Set([
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://localhost:8001",
+    "http://127.0.0.1:8001",
+    "http://localhost:8002",
+    "http://127.0.0.1:8002",
+  ]);
+
+  if (staleLocalUrls.has(saved)) {
+    localStorage.setItem("api_url", DEFAULT_API_URL);
+    return DEFAULT_API_URL;
+  }
+
+  return saved;
+}
+
+let API_URL: string = resolveInitialApiUrl();
+const VRM_MODEL_PATH: string = "/models/wonder.vrm";
+
+function parseSavedWindowPosition(): { x: number; y: number } | null {
+  const savedPosition = localStorage.getItem(WINDOW_POSITION_STORAGE_KEY);
+  if (!savedPosition) return null;
+
+  try {
+    const parsed = JSON.parse(savedPosition) as { x?: number; y?: number };
+    if (typeof parsed.x === "number" && typeof parsed.y === "number") {
+      return { x: parsed.x, y: parsed.y };
+    }
+  } catch (error) {
+    console.warn("Failed to parse saved window position:", error);
+  }
+
+  localStorage.removeItem(WINDOW_POSITION_STORAGE_KEY);
+  return null;
+}
+
+function isWindowDragBlocked(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest(WINDOW_DRAG_BLOCKERS) !== null;
+}
+
+function isTextInputTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+
+  return (
+    target.closest(
+      "input, textarea, select, [contenteditable='true'], #chat-input-wrap, #settings-overlay",
+    ) !== null
+  );
+}
+
+function isTextChatMode(): boolean {
+  return getComputedStyle(micBtn).display === "none";
+}
+
+async function restoreSavedWindowPosition() {
+  const savedPosition = parseSavedWindowPosition();
+  if (!savedPosition) return;
+
+  await appWindow.setPosition(new LogicalPosition(savedPosition.x, savedPosition.y));
+}
+
+async function initializeWindowDragging() {
+  document.addEventListener("mousedown", async (event) => {
+    if (event.button !== 0 || isWindowDragBlocked(event.target)) return;
+
+    try {
+      await appWindow.startDragging();
+    } catch (error) {
+      console.debug("Window dragging is unavailable in this context:", error);
+    }
+  });
+
+  try {
+    await restoreSavedWindowPosition();
+
+    await appWindow.onMoved(async ({ payload: position }) => {
+      try {
+        const scaleFactor = await appWindow.scaleFactor();
+        const logicalPosition = position.toLogical(scaleFactor);
+        localStorage.setItem(
+          WINDOW_POSITION_STORAGE_KEY,
+          JSON.stringify({ x: logicalPosition.x, y: logicalPosition.y }),
+        );
+      } catch (error) {
+        console.warn("Failed to persist window position:", error);
+      }
+    });
+  } catch (error) {
+    console.debug("Window position persistence is unavailable in this context:", error);
+  }
+
+  document.addEventListener("dblclick", (event) => {
+    if (!isWindowDragBlocked(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  });
+}
 
 
 // ========== UI ELEMENTS ==========
@@ -67,16 +190,17 @@ const recorder = new AudioRecorder({
   },
   onStop: async (audioBlob) => {
     micBtn.classList.remove("recording");
-    statusDiv.textContent = "⏳";
+    statusDiv.textContent = "";
     await sendAudioToBackend(audioBlob);
   },
   onError: (error) => {
     console.error("Error:", error);
-    statusDiv.textContent = "❌ No Mic";
+    statusDiv.textContent = "No Mic";
   },
 });
 
 avatar.animate();
+void initializeWindowDragging();
 
 // Window resize
 window.addEventListener("resize", () => {
@@ -163,7 +287,11 @@ async function sendAudioToBackend(audioBlob) {
       addTranscriptEntry(dataTranscription.transcription, true);
     }
 
-    if (dataTranscription.transcription === "") {
+    if (
+      typeof dataTranscription.transcription !== "string" ||
+      dataTranscription.transcription.trim() === ""
+    ) {
+      statusDiv.textContent = dataTranscription.error ? "No speech detected" : "";
       avatar.setAnimationState("idle");
       return;
     }
@@ -195,7 +323,7 @@ async function sendAudioToBackend(audioBlob) {
     console.error("Errore comunicazione backend:", error);
     statusDiv.classList.remove("processing");
     avatar.setAnimationState("idle");
-    addTranscriptEntry("❌ Mmm, something went wrong...", false);
+    addTranscriptEntry("鉂?Mmm, something went wrong...", false);
   }
 }
 
@@ -237,6 +365,9 @@ micBtn.addEventListener("touchend", (e) => {
 
 // Keyboard
 document.addEventListener("keydown", (e) => {
+  if (isTextChatMode() || isTextInputTarget(e.target) || isTextInputTarget(document.activeElement)) {
+    return;
+  }
   if (e.code === "Space" && !recorder.isRecording) {
     e.preventDefault();
     startRecording();
@@ -244,6 +375,9 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("keyup", (e) => {
+  if (isTextChatMode() || isTextInputTarget(e.target) || isTextInputTarget(document.activeElement)) {
+    return;
+  }
   if (e.code === "Space" && recorder.isRecording) {
     e.preventDefault();
     stopRecording();
@@ -260,11 +394,14 @@ audioPlayer.addEventListener("ended", () => {
 });
 
 
-setupTauriShortcut();
 
 // Prevent default drag behaviors
 ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
   dropZone.addEventListener(eventName, (e) => e.preventDefault());
+});
+
+dropZone.addEventListener("dblclick", (event) => {
+  event.preventDefault();
 });
 
 // drop zone + animation
@@ -367,7 +504,7 @@ async function populateMicSelect() {
 }
 
 async function openSettings() {
-  apiUrlInput.value = API_URL || DEFAULT_API_URL;
+  apiUrlInput.value = API_URL;
   await Promise.all([populateWebcamSelect(), populateMicSelect()]);
   settingsOverlay.classList.remove("hidden");
 }
@@ -421,24 +558,64 @@ setInterval(() => {
   }, 2000);
 }, 10000);
 
-async function setupTauriShortcut() {
-  // Tauri global shortcut: Shift + Space to speak
-  try {
-    try {
-      await unregister('Shift+Space'); 
-    } catch {
-     
-    }
+// ==== CHAT INPUT ====
+const chatInput = document.getElementById("chat-input") as HTMLInputElement;
+const chatSend = document.getElementById("chat-send") as HTMLButtonElement;
+micBtn.style.display = "none";
+let isSendingChat = false;
 
-    await register('Shift+Space', (event) => {
-      if (event.state === 'Pressed' && !recorder.isRecording) {
-        startRecording();
-      }
-      if (event.state === 'Released' && recorder.isRecording) {
-        stopRecording();
-      }
-    });
-  } catch (error) {
-    console.error('Errore registrazione shortcut:', error);
+async function sendChatMessage() {
+  const text = chatInput.value.trim();
+  if (!text || chatSend.disabled || isSendingChat) return;
+  isSendingChat = true;
+  chatInput.value = "";
+  chatSend.disabled = true;
+
+  addTranscript("user", text);
+  statusDiv.textContent = `Thinking... (${API_URL})`;
+  avatar.setAnimationState("thinking");
+
+  try {
+    const fd = new FormData();
+    fd.append("text", text);
+    const resp = await fetch(API_URL + "/voice-chat", { method: "POST", body: fd });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const data = await resp.json();
+    console.log("voice-chat response from", API_URL, data);
+    const reply = data.response || data.text || "";
+    addTranscript("ai", reply);
+    statusDiv.textContent = `Reply from ${API_URL}`;
+    avatar.setAnimationState("idle");
+
+    if (data.audio_file) {
+      const audioUrl = `${API_URL}${data.audio_file}?t=${Date.now()}`;
+      audioPlayer.src = audioUrl;
+      audioPlayer.onloadedmetadata = () => avatar.doLipSync("", audioPlayer);
+      audioPlayer.play().catch(() => {});
+    }
+  } catch (e) {
+    console.error("Chat error:", e);
+    statusDiv.textContent = "Error";
+    avatar.setAnimationState("idle");
   }
+  chatSend.disabled = false;
+  isSendingChat = false;
 }
+
+chatSend.onclick = () => {
+  void sendChatMessage();
+};
+chatInput.onkeydown = (e) => {
+  if (e.key === "Enter") { e.preventDefault(); sendChatMessage(); }
+};
+
+function addTranscript(type: "user" | "ai", text: string) {
+  const div = document.createElement("div");
+  div.className = "transcript-text " + (type === "user" ? "user-text" : "ai-text");
+  div.textContent = (type === "user" ? "你：" : "") + text;
+  transcriptDiv.appendChild(div);
+  transcriptDiv.scrollTop = transcriptDiv.scrollHeight;
+}
+
+chatInput.focus();
+

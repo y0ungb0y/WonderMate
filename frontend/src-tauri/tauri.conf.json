@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LyraMate",
+  "productName": "Wonder",
   "version": "0.1.0",
-  "identifier": "com.andre.vrm",
+  "identifier": "com.andre.wonder",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,11 +13,16 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "LyraMate",
+        "title": "Wonder",
         "width": 300,
         "height": 500,
+        "minWidth": 300,
+        "minHeight": 500,
+        "maxWidth": 300,
+        "maxHeight": 500,
         "transparent": true,
-        "resizable": true,
+        "resizable": false,
+        "maximizable": false,
         "decorations": false,
         "alwaysOnTop": true,
         "shadow": false,

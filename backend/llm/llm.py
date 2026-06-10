@@ -1,4 +1,4 @@
-import os
+﻿import os
 import ollama
 from typing import Dict, Any, List, Optional
 import asyncio
@@ -19,16 +19,16 @@ class LLM:
         try:
             ollama.list()
         except Exception as e:
-            print(f"❌ Cannot connect to Ollama: {e}")
+            print(f"ERR:  Cannot connect to Ollama: {e}")
             print("   Make sure Ollama is running with: ollama serve")
             self.available = False
         
         prompt_path = Path(__file__).parent / "system_prompt.txt"
         self.system_prompt = prompt_path.read_text(encoding="utf-8").format(
-            language=os.getenv("LLM_LANGUAGE", "English"),
-            assistant_name=os.getenv("LLM_ASSISTANT_NAME", "OpenMate"),
+            language=os.getenv("LLM_LANGUAGE", "Chinese"),
+            assistant_name=os.getenv("LLM_ASSISTANT_NAME", "Wander"),
             user_name=os.getenv("LLM_USER_NAME", "User"),
-            os_context=os.getenv("LLM_OS_CONTEXT", "Unknown OS")
+            os_context=os.getenv("LLM_OS_CONTEXT", "Windows")
         )
     
     def chat(self, user_message: str, images: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -77,10 +77,10 @@ class LLM:
             
         except ConnectionError:
             self.available = False
-            print("❌ Connection to Ollama lost. Restart Ollama with: ollama serve")
+            print("ERR:  Connection to Ollama lost. Restart Ollama with: ollama serve")
             return {"response": "Lost connection to Ollama. Restart it and try again."}
         except Exception as e:
-            print(f"❌ LLM Error: {e}")
+            print(f"ERR:  LLM Error: {e}")
             return {
                 "response": "Sorry, I had a problem. Can you repeat?"
             }
@@ -91,7 +91,7 @@ class LLM:
     
 
     async def chat_async(self, user_message: str, images: Optional[List[str]] = None) -> Dict[str, Any]:
-        """Versione async di chat() — non blocca l'event loop di FastAPI."""
+        """Versione async di chat() 鈥?non blocca l'event loop di FastAPI."""
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(_llm_pool, self.chat, user_message, images)
 
@@ -103,3 +103,4 @@ if __name__ == "__main__":
     
     response = llm.chat("What's your name?")
     print(f"AI: {response['response']}\n")
+

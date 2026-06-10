@@ -20,7 +20,7 @@ class SpeechToText:
         try:
             self.model = WhisperModel(model_size, device=device, compute_type="int8")
         except Exception as e:
-            print(f"❌ Cannot load Whisper model '{model_size}': {e}")
+            print(f"ERR:  Cannot load Whisper model '{model_size}': {e}")
             print("   Valid models: tiny, base, small, medium, large")
             raise
     def transcribe(self, audio_data):
